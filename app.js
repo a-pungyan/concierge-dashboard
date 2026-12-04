@@ -1557,7 +1557,7 @@ function buildShiftNote(date, shift, building) {
   blank();
   para(run(`Please see shift notes for ${building || SHIFT_NOTE.property}.`));
 
-  /* Operations and Events: the four standard subsections, then any general operations updates. */
+  /* Operations and Events: the standard subsections, ending with General Operations. */
   heading('Operations and Events');
   const ops = 'operations_events';
   list([
@@ -1573,13 +1573,8 @@ function buildShiftNote(date, shift, building) {
         ...pending(l),
       ]))),
     category('Event(s):', entries(ops, 'event').map((l) => bullet([run(`${who(l.unit)}: ${l.actionTaken}`)], pending(l)))),
+    category('General Operations:', entries(ops, 'general_operations').map((l) => bullet([run(l.actionTaken)], pending(l)))),
   ]);
-  // General operations updates follow after a blank line, so they don't read as part of Event(s).
-  const general = entries(ops, 'general_operations').map((l) => bullet([run(l.actionTaken)], pending(l)));
-  if (general.length) {
-    blank();
-    list(general);
-  }
 
   heading('Resident Experience (Completed and Upcoming 120 Days of Resident Touchpoints)');
   const experience = entries('resident_experience').map((l) => {
@@ -1679,9 +1674,55 @@ function notePlain(blocks) {
   return out.join('\n');
 }
 
-function refreshNote() {
-  $('#note-preview').innerHTML = noteHtml(buildShiftNote($('#note-date').value || today(), $('#note-shift').value, $('#note-building').value));
+/* Manual edits to the note are kept in this browser, per building, date and shift, so closing
+   and reopening the dialog doesn't lose them. The generated version they were based on is kept
+   too, so we can tell when new logs have come in since the edit. */
+const NOTE_EDITS_KEY = STORAGE_KEY + ':note-edits';
+const noteKey = () => [$('#note-building').value, $('#note-date').value || today(), $('#note-shift').value || 'all'].join('|');
+let noteGenerated = '';
+
+function loadNoteEdits() {
+  try { return JSON.parse(localStorage.getItem(NOTE_EDITS_KEY) || '{}') || {}; } catch (_) { return {}; }
 }
+
+function saveNoteEdits(edits) {
+  // Drop drafts older than two weeks so this doesn't grow forever.
+  const cutoff = dayOffset(-14);
+  Object.keys(edits).forEach((k) => { if ((k.split('|')[1] || '') < cutoff) delete edits[k]; });
+  try { localStorage.setItem(NOTE_EDITS_KEY, JSON.stringify(edits)); } catch (_) { /* ignore */ }
+}
+
+function showNoteEditStatus(saved) {
+  const status = $('#note-edit-status');
+  status.hidden = !saved;
+  if (!saved) return;
+  $('#note-edit-text').textContent = saved.base === noteGenerated
+    ? 'Showing your edited note.'
+    : 'Showing your edited note. New log entries have been added since you edited it — reset to include them (your edits will be lost).';
+}
+
+function refreshNote() {
+  noteGenerated = noteHtml(buildShiftNote($('#note-date').value || today(), $('#note-shift').value, $('#note-building').value));
+  const saved = loadNoteEdits()[noteKey()];
+  $('#note-preview').innerHTML = saved ? saved.html : noteGenerated;
+  showNoteEditStatus(saved);
+}
+
+$('#note-preview').addEventListener('input', () => {
+  const edits = loadNoteEdits();
+  const key = noteKey();
+  edits[key] = { html: $('#note-preview').innerHTML, base: edits[key]?.base ?? noteGenerated };
+  saveNoteEdits(edits);
+  showNoteEditStatus(edits[key]);
+});
+
+$('#note-reset').addEventListener('click', () => {
+  const edits = loadNoteEdits();
+  delete edits[noteKey()];
+  saveNoteEdits(edits);
+  refreshNote();
+  toast('Note reset to the generated version.');
+});
 
 /* True if this computer can draw Calibri in bold (bold text measures wider than regular). */
 function calibriBoldAvailable() {
