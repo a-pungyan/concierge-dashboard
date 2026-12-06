@@ -1182,6 +1182,30 @@ $('#log-dynamic').addEventListener('input', (e) => {
   if (known?.[1] && isDefault) update.value = known[1];
 });
 
+/* Sentences that mention "pending" in Description or Action taken are moved to Pending action,
+   so the shift note lists them under "Pending:". A leading "Pending" is dropped because the
+   note already labels the line, e.g. "Pending response from Evan." -> "Response from Evan." */
+function movePendingSentences(el) {
+  const pendingEl = logForm.elements.pendingAction;
+  if (!el || !pendingEl || !['description', 'actionTaken'].includes(el.name)) return false;
+  const sentences = el.value.match(/[^.!?\n]+[.!?]*\s*|\n+/g) || [];
+  const isPending = (s) => /\bpending\b/i.test(s);
+  const moved = sentences.filter(isPending).map((s) => {
+    const t = s.trim().replace(/^pending\b[\s:–—-]*/i, '');
+    return t ? t[0].toUpperCase() + t.slice(1) : '';
+  }).filter(Boolean);
+  if (!moved.length) return false;
+  el.value = sentences.filter((s) => !isPending(s)).join('').trim();
+  const existing = pendingEl.value.trim();
+  const fresh = moved.filter((m) => !existing.toLowerCase().includes(m.toLowerCase()));
+  pendingEl.value = [existing, ...fresh].filter(Boolean).join(' ');
+  return true;
+}
+
+$('#log-dynamic').addEventListener('change', (e) => {
+  if (movePendingSentences(e.target)) toast('Moved the pending part to Pending action.');
+});
+
 function showLogStep(step) {
   logStep = step;
   $('#log-step1').hidden = step !== 1;
@@ -1298,6 +1322,7 @@ logForm.addEventListener('submit', async (e) => {
     $('input[name="subtype"]', logForm)?.focus();
     return;
   }
+  ['description', 'actionTaken'].forEach((n) => movePendingSentences(logForm.elements[n]));
   if (!requireFields(logForm, ['date', ...fieldsOf(def).filter((f) => f.required).map((f) => f.name)])) return;
   const v = Object.fromEntries(new FormData(logForm));
   const val = (n) => String(v[n] ?? '').trim();
@@ -1676,7 +1701,7 @@ function notePlain(blocks) {
 
 /* Manual edits to the note are kept in this browser, per building, date and shift, so closing
    and reopening the dialog doesn't lose them. The generated version they were based on is kept
-   too, so we can tell when new logs have come in since the edit. */
+   too, so new logs can be merged into the edited note (see mergeNote). */
 const NOTE_EDITS_KEY = STORAGE_KEY + ':note-edits';
 const noteKey = () => [$('#note-building').value, $('#note-date').value || today(), $('#note-shift').value || 'all'].join('|');
 let noteGenerated = '';
@@ -1692,20 +1717,70 @@ function saveNoteEdits(edits) {
   try { localStorage.setItem(NOTE_EDITS_KEY, JSON.stringify(edits)); } catch (_) { /* ignore */ }
 }
 
-function showNoteEditStatus(saved) {
+/* Three-way merge so new logs show up in an edited note without losing the edits.
+   The note HTML is split into lines at list/paragraph tags; lines that changed in the newly
+   generated note (new or removed log entries) are applied unless the user edited the same
+   spot, in which case the user's text is kept and any new lines are added after it. */
+const noteLines = (html) => html.split(/(?=<(?:\/?ul|\/?li|\/?p|\/?div)[\s>])/);
+const normalizeHtml = (html) => { const t = document.createElement('template'); t.innerHTML = html; return t.innerHTML; };
+
+function lcsMap(a, b) {
+  const n = a.length, m = b.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
+    dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const map = new Array(n).fill(-1);
+  for (let i = 0, j = 0; i < n && j < m;) {
+    if (a[i] === b[j]) { map[i] = j; i++; j++; } else if (dp[i + 1][j] >= dp[i][j + 1]) i++; else j++;
+  }
+  return map;
+}
+
+function mergeNote(baseHtml, editedHtml, freshHtml) {
+  const B = noteLines(baseHtml), E = noteLines(editedHtml), G = noteLines(freshHtml);
+  const mE = lcsMap(B, E), mG = lcsMap(B, G);
+  const out = [];
+  let conflict = false;
+  const same = (x, y) => x.length === y.length && x.every((v, i) => v === y[i]);
+  let i = 0, j = 0, k = 0;
+  for (;;) {
+    let s = i;
+    while (s < B.length && (mE[s] < 0 || mG[s] < 0)) s++;
+    const bc = B.slice(i, s);
+    const ec = E.slice(j, s < B.length ? mE[s] : E.length);
+    const gc = G.slice(k, s < B.length ? mG[s] : G.length);
+    if (same(ec, bc)) out.push(...gc);
+    else if (same(gc, bc) || same(ec, gc)) out.push(...ec);
+    else { conflict = true; out.push(...ec, ...gc.filter((l) => !bc.includes(l))); }
+    if (s >= B.length) break;
+    out.push(B[s]);
+    i = s + 1; j = mE[s] + 1; k = mG[s] + 1;
+  }
+  return { html: out.join(''), conflict };
+}
+
+function showNoteEditStatus(saved, merged) {
   const status = $('#note-edit-status');
   status.hidden = !saved;
   if (!saved) return;
-  $('#note-edit-text').textContent = saved.base === noteGenerated
-    ? 'Showing your edited note.'
-    : 'Showing your edited note. New log entries have been added since you edited it — reset to include them (your edits will be lost).';
+  $('#note-edit-text').textContent = !merged ? 'Showing your edited note.'
+    : merged.conflict ? 'Showing your edited note. New log entries were added next to text you edited — check that section.'
+      : 'Showing your edited note, with new log entries added.';
 }
 
 function refreshNote() {
-  noteGenerated = noteHtml(buildShiftNote($('#note-date').value || today(), $('#note-shift').value, $('#note-building').value));
-  const saved = loadNoteEdits()[noteKey()];
-  $('#note-preview').innerHTML = saved ? saved.html : noteGenerated;
-  showNoteEditStatus(saved);
+  noteGenerated = normalizeHtml(noteHtml(buildShiftNote($('#note-date').value || today(), $('#note-shift').value, $('#note-building').value)));
+  const edits = loadNoteEdits();
+  const key = noteKey();
+  const saved = edits[key];
+  let merged = null;
+  if (saved && saved.base !== noteGenerated) {
+    merged = mergeNote(normalizeHtml(saved.base), saved.html, noteGenerated);
+    edits[key] = { html: merged.html, base: noteGenerated };
+    saveNoteEdits(edits);
+  }
+  $('#note-preview').innerHTML = saved ? edits[key].html : noteGenerated;
+  showNoteEditStatus(saved, merged);
 }
 
 $('#note-preview').addEventListener('input', () => {
