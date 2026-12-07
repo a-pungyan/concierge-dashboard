@@ -351,6 +351,26 @@ const ConciergeReport = (() => {
       </section>
 
       <section class="report-section">
+        <h3>Visual report (PDF)</h3>
+        <p class="muted small">A three-page designed version of the report. Edit the content below first if you like: it's the source for every figure, chart and table.</p>
+        <label>Report content<textarea rows="10" id="report-visual-text" placeholder="Paste the report content, or use the drafted report."></textarea></label>
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-sm" data-visual-fill>Use the drafted report</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn btn-primary" data-visual-make>Create visual report</button>
+        </div>
+        <p id="report-visual-status" class="report-status" role="status" aria-live="polite" hidden></p>
+        <div id="report-visual-preview" class="report-visual" hidden>
+          <iframe title="Visual report preview" id="report-visual-frame"></iframe>
+          <div class="dialog-actions">
+            <span class="muted small">In the print window, choose <strong>Save as PDF</strong>, and turn off the browser's own headers and footers.</span>
+            <span class="spacer"></span>
+            <button type="button" class="btn btn-primary" data-visual-print>Save as PDF</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="report-section">
         <h3>Past reports</h3>
         <p class="muted small" id="report-history-note"></p>
         <div id="report-history" class="stack"></div>
@@ -424,6 +444,52 @@ const ConciergeReport = (() => {
       </details>`).join('') : '<p class="empty">No saved reports yet. Each report you draft is saved here.</p>';
   }
 
+  /* ----- Visual report ----- */
+  const reportText = () => {
+    const el = $r('#report-preview');
+    return draft.output && el ? el.innerText.trim() : '';
+  };
+  function renderVisual() {
+    $r('#report-visual-text').value = draft.visual?.text ?? '';
+    const ready = !!draft.visual?.data && draft.visual.dataFor === draft.visual.text;
+    $r('#report-visual-preview').hidden = !ready;
+    if (ready) $r('#report-visual-frame').srcdoc = ReportVisual.documentHtml(draft.visual.data);
+  }
+
+  async function makeVisual(btn) {
+    const text = $r('#report-visual-text').value.trim();
+    if (!text) return toast('Add the report content first, or use the drafted report.', 'error');
+    draft.visual = { ...(draft.visual || {}), text };
+    const status = $r('#report-visual-status');
+    // Same content as last time: reuse the sorted fields instead of asking Claude again.
+    if (draft.visual.data && draft.visual.dataFor === text) { status.hidden = true; return renderVisual(); }
+    setBusy(btn, true, 'Creating…');
+    status.className = 'report-status';
+    status.innerHTML = '<span class="report-spinner" aria-hidden="true"></span> Claude is sorting the report into the layout…';
+    status.hidden = false;
+    try {
+      const { data, error } = await sb.functions.invoke('concierge-report', { body: { mode: 'visual', text } });
+      if (error) {
+        if (error.name === 'FunctionsFetchError') throw new Error("couldn't reach the report service. It may not be deployed yet, or you may be offline.");
+        let msg = '';
+        try { msg = (await error.context?.json?.())?.error || ''; } catch (_) { /* ignore */ }
+        throw new Error(msg || error.message);
+      }
+      if (!data?.luxer) throw new Error('Claude returned an unusable layout.');
+      draft.visual = { text, data, dataFor: text };
+      save();
+      status.hidden = true;
+      renderVisual();
+      $r('#report-visual-preview').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (err) {
+      console.error('Visual report:', err);
+      status.className = 'report-status error';
+      status.textContent = `Couldn't create the visual report: ${err.message}`;
+    } finally {
+      setBusy(btn, false);
+    }
+  }
+
   function renderAll() {
     $r('[data-report-period="start"]').value = draft.period.start;
     $r('[data-report-period="end"]').value = draft.period.end;
@@ -435,6 +501,7 @@ const ConciergeReport = (() => {
     renderSlots();
     renderOutput();
     renderHistory();
+    renderVisual();
   }
 
   async function open() {
@@ -462,6 +529,8 @@ const ConciergeReport = (() => {
       t.edited = true;
     } else if (el.dataset.topicEnabled != null) {
       draft.topics[+el.dataset.topicEnabled].enabled = el.checked;
+    } else if (el.id === 'report-visual-text') {
+      draft.visual = { ...(draft.visual || {}), text: el.value };
     } else if (el.id === 'report-preview') {
       draft.output.html = el.innerHTML;
       draft.output.edited = true;
@@ -530,6 +599,20 @@ const ConciergeReport = (() => {
     }
     if (t.matches('[data-report-generate]')) return generate(t);
     if (t.matches('[data-report-copy]')) return copy($r('#report-preview'));
+    if (t.matches('[data-visual-fill]')) {
+      const text = reportText();
+      if (!text) return toast('Draft the report first, or paste the content.', 'error');
+      if ($r('#report-visual-text').value.trim() && !confirm('Replace the content in the box with the drafted report?')) return;
+      $r('#report-visual-text').value = text;
+      draft.visual = { ...(draft.visual || {}), text };
+      return save();
+    }
+    if (t.matches('[data-visual-make]')) return makeVisual(t);
+    if (t.matches('[data-visual-print]')) {
+      const win = $r('#report-visual-frame').contentWindow;
+      win.focus();
+      return win.print();
+    }
     if (t.dataset.pastCopy) return copy(dialog.querySelector(`[data-past-preview="${CSS.escape(t.dataset.pastCopy)}"]`));
     if (t.dataset.pastDelete) {
       if (!confirm('Delete this saved report? It can no longer be used for comparisons.')) return;
