@@ -56,6 +56,10 @@ const ConciergeReport = (() => {
     });
   }
   const draftKey = () => currentUser?.id || 'me';
+  const historyKey = () => `history:${draftKey()}`;
+  const HISTORY_DAYS = 35; // past reports are kept about five weeks, for comparisons
+  const periodLabel = (p) => `${fmtDate(p.start, { month: 'long', day: 'numeric' })} – ${fmtDate(p.end, { month: 'long', day: 'numeric', year: 'numeric' })}`;
+  let history = []; // [{ id, period, html, review, savedAt }], newest period first
 
   function blankDraft() {
     return {
@@ -68,14 +72,88 @@ const ConciergeReport = (() => {
       },
       topics: [], // { id, logId?, text, enabled, edited }
       output: null, // { html, review, generatedAt }
+      compareWith: 'latest', // a past report's id, 'latest' (the most recent earlier one) or '' (no comparison)
     };
   }
 
   let draft = blankDraft();
   let saveTimer;
+  /* The drafted report is also filed under its reporting period, replacing an earlier draft
+     of the same period. Reports older than HISTORY_DAYS are dropped. */
+  function fileReport() {
+    if (draft.output) {
+      const id = `${draft.period.start}|${draft.period.end}`;
+      history = history.filter((h) => h.id !== id);
+      history.push({ id, period: { ...draft.period }, html: draft.output.html, review: draft.output.review || [], savedAt: new Date().toISOString() });
+    }
+    const cutoff = dayOffset(-HISTORY_DAYS);
+    history = history.filter((h) => h.period.end >= cutoff).sort((a, b) => b.period.end.localeCompare(a.period.end));
+  }
+  /* Past reports live in Supabase (concierge_reports, readable only by their owner) so they
+     follow you to any computer. This browser keeps a copy to use when the server can't be reached. */
+  const REPORTS = 'concierge_reports';
+  let serverOk = true;
+  const synced = new Map(); // report id -> html last saved to the server
+  const saveHistoryLocal = () => idbDo('readwrite', (s) => s.put(history, historyKey()));
+  const toRow = (h) => ({ owner: currentUser.id, period_start: h.period.start, period_end: h.period.end, html: h.html, review: h.review || [], saved_at: h.savedAt });
+  const fromRow = (r) => ({ id: `${r.period_start}|${r.period_end}`, period: { start: r.period_start, end: r.period_end }, html: r.html, review: r.review || [], savedAt: r.saved_at });
+
+  async function uploadReports(list) {
+    const rows = list.filter((h) => synced.get(h.id) !== h.html);
+    if (!rows.length || !sb || !currentUser) return;
+    const { error } = await sb.from(REPORTS).upsert(rows.map(toRow), { onConflict: 'owner,period_start,period_end' });
+    if (error) throw error;
+    rows.forEach((h) => synced.set(h.id, h.html));
+  }
+  let uploadTimer;
+  const queueUpload = () => {
+    clearTimeout(uploadTimer);
+    uploadTimer = setTimeout(() => uploadReports(history).then(() => setServerOk(true)).catch((err) => {
+      console.error('Report history upload:', err);
+      setServerOk(false);
+    }), 1500);
+  };
+
+  /* Server copy first; anything only this browser has (made offline, or before reports were
+     saved to the server) is uploaded. Falls back to the browser copy if the server fails. */
+  async function loadHistory() {
+    const local = (await idbDo('readonly', (s) => s.get(historyKey())).catch(() => null)) || [];
+    try {
+      const cutoff = dayOffset(-HISTORY_DAYS);
+      await sb.from(REPORTS).delete().lt('period_end', cutoff);
+      const { data, error } = await sb.from(REPORTS).select('period_start, period_end, html, review, saved_at')
+        .gte('period_end', cutoff).order('period_end', { ascending: false });
+      if (error) throw error;
+      const server = data.map(fromRow);
+      server.forEach((h) => synced.set(h.id, h.html));
+      const onlyLocal = local.filter((h) => !server.some((x) => x.id === h.id));
+      history = [...server, ...onlyLocal];
+      fileReport();
+      await uploadReports(history);
+      serverOk = true;
+    } catch (err) {
+      console.error('Report history:', err);
+      history = local;
+      fileReport();
+      serverOk = false;
+    }
+    saveHistoryLocal().catch(() => {});
+  }
+  function setServerOk(ok) {
+    if (serverOk === ok) return;
+    serverOk = ok;
+    renderHistory();
+  }
+
   const save = () => {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => idbDo('readwrite', (s) => s.put(draft, draftKey())).catch((err) => {
+    saveTimer = setTimeout(() => idbDo('readwrite', (s) => s.put(draft, draftKey())).then(() => {
+      if (!draft.output) return;
+      fileReport();
+      renderHistory();
+      queueUpload();
+      return saveHistoryLocal();
+    }).catch((err) => {
       console.error('Report draft:', err);
       toast("The report draft couldn't be saved in this browser.", 'error');
     }), 300);
@@ -253,8 +331,10 @@ const ConciergeReport = (() => {
       <div class="dialog-actions">
         <button type="button" class="btn btn-ghost" data-report-new>Start a new week</button>
         <span class="spacer"></span>
+        <label class="report-compare">Compare with<select data-report-compare></select></label>
         <button type="button" class="btn btn-primary" data-report-generate>Draft report with Claude</button>
       </div>
+      <p id="report-status" class="report-status" role="status" aria-live="polite" hidden></p>
 
       <section id="report-output" class="report-section" hidden>
         <h3>Report</h3>
@@ -268,6 +348,12 @@ const ConciergeReport = (() => {
           <span class="spacer"></span>
           <button type="button" class="btn btn-primary" data-report-copy>Copy to clipboard</button>
         </div>
+      </section>
+
+      <section class="report-section">
+        <h3>Past reports</h3>
+        <p class="muted small" id="report-history-note"></p>
+        <div id="report-history" class="stack"></div>
       </section>
     </div>`;
   document.body.appendChild(dialog);
@@ -307,6 +393,37 @@ const ConciergeReport = (() => {
     review.querySelector('ul').innerHTML = (out.review || []).map((r) => `<li>${esc(r)}</li>`).join('');
   }
 
+  /* Past reports other than the one for the period being drafted. */
+  const pastReports = () => history.filter((h) => h.id !== `${draft.period.start}|${draft.period.end}`);
+  function compareTarget() {
+    const past = pastReports();
+    if (draft.compareWith === 'latest') return past.find((h) => h.period.end < draft.period.start) || past[0] || null;
+    return past.find((h) => h.id === draft.compareWith) || null;
+  }
+
+  function renderHistory() {
+    const past = pastReports();
+    const sel = $r('[data-report-compare]');
+    const latest = past.find((h) => h.period.end < draft.period.start) || past[0];
+    sel.innerHTML = `<option value="">Don't compare</option>${latest ? `<option value="latest">Most recent (${esc(periodLabel(latest.period))})</option>` : ''}` +
+      past.map((h) => `<option value="${esc(h.id)}">${esc(periodLabel(h.period))}</option>`).join('');
+    sel.value = [...sel.options].some((o) => o.value === draft.compareWith) ? draft.compareWith : '';
+    sel.closest('label').hidden = !past.length;
+    $r('#report-history-note').textContent = serverOk
+      ? 'Reports are saved to your account for about five weeks, so you can open them on any computer and compare new ones with them.'
+      : "Couldn't reach the server, so these are the reports saved in this browser. They'll be uploaded when the server is back.";
+    $r('#report-history').innerHTML = history.length ? history.map((h) => `
+      <details class="report-past">
+        <summary><strong>${esc(periodLabel(h.period))}</strong> <span class="muted small">saved ${esc(new Date(h.savedAt).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' }))}</span></summary>
+        <div class="note-preview" data-past-preview="${esc(h.id)}">${h.html}</div>
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-sm btn-ghost" data-past-delete="${esc(h.id)}">Delete</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn btn-sm" data-past-copy="${esc(h.id)}">Copy to clipboard</button>
+        </div>
+      </details>`).join('') : '<p class="empty">No saved reports yet. Each report you draft is saved here.</p>';
+  }
+
   function renderAll() {
     $r('[data-report-period="start"]').value = draft.period.start;
     $r('[data-report-period="end"]').value = draft.period.end;
@@ -317,11 +434,12 @@ const ConciergeReport = (() => {
     renderTopics();
     renderSlots();
     renderOutput();
+    renderHistory();
   }
 
   async function open() {
     if (!reportAllowed()) return;
-    await load();
+    await Promise.all([load(), loadHistory()]);
     syncStarredTopics();
     renderAll();
     save();
@@ -335,6 +453,7 @@ const ConciergeReport = (() => {
       draft.period[el.dataset.reportPeriod] = el.value;
       syncStarredTopics();
       renderTopics();
+      renderHistory();
     } else if (el.dataset.reportInput) {
       draft.inputs[el.dataset.reportInput] = el.type === 'checkbox' ? el.checked : el.value;
     } else if (el.dataset.topicText != null) {
@@ -351,6 +470,7 @@ const ConciergeReport = (() => {
   });
 
   dialog.addEventListener('change', (e) => {
+    if (e.target.matches('[data-report-compare]')) { draft.compareWith = e.target.value; return save(); }
     const slot = e.target.dataset.slotFile;
     if (slot) { addFiles(slot, e.target.files); e.target.value = ''; }
   });
@@ -409,7 +529,20 @@ const ConciergeReport = (() => {
       return save();
     }
     if (t.matches('[data-report-generate]')) return generate(t);
-    if (t.matches('[data-report-copy]')) return copy();
+    if (t.matches('[data-report-copy]')) return copy($r('#report-preview'));
+    if (t.dataset.pastCopy) return copy(dialog.querySelector(`[data-past-preview="${CSS.escape(t.dataset.pastCopy)}"]`));
+    if (t.dataset.pastDelete) {
+      if (!confirm('Delete this saved report? It can no longer be used for comparisons.')) return;
+      const gone = history.find((h) => h.id === t.dataset.pastDelete);
+      history = history.filter((h) => h !== gone);
+      synced.delete(gone?.id);
+      renderHistory();
+      saveHistoryLocal().catch(() => {});
+      if (!gone) return;
+      return sb.from(REPORTS).delete().eq('period_start', gone.period.start).eq('period_end', gone.period.end).then(({ error }) => {
+        if (error) { console.error('Report delete:', error); toast("Deleted here, but the server copy couldn't be deleted. Try again later.", 'error'); }
+      });
+    }
   });
 
   // Drag and drop, and paste into a focused box.
@@ -446,7 +579,7 @@ const ConciergeReport = (() => {
     const num = (v) => (v === '' || v == null ? 'not entered' : Number(v));
     const i = draft.inputs;
     const payload = {
-      period: { start, end, label: `${fmtDate(start, { month: 'long', day: 'numeric' })} – ${fmtDate(end, { month: 'long', day: 'numeric', year: 'numeric' })}` },
+      period: { start, end, label: periodLabel({ start, end }) },
       uploads,
       missing,
       inputs: {
@@ -462,11 +595,25 @@ const ConciergeReport = (() => {
         text: t.text.trim(), edited: !!t.edited, source: t.logId ? 'starred log' : 'added manually',
       })),
     };
-    setBusy(btn, true, 'Drafting… (about a minute)');
+    const previous = compareTarget();
+    if (previous) payload.previous_report = { period: periodLabel(previous.period), html: previous.html };
+    setBusy(btn, true, 'Drafting…');
+    const status = $r('#report-status');
+    const started = Date.now();
+    const tick = () => {
+      const secs = Math.round((Date.now() - started) / 1000);
+      status.innerHTML = `<span class="report-spinner" aria-hidden="true"></span> Claude is reading ${uploads.reduce((n, u) => n + u.images.length, 0)} screenshot(s) and drafting the report… ${secs}s <span class="muted">(usually about a minute — keep this window open)</span>`;
+    };
+    status.className = 'report-status';
+    status.hidden = false;
+    tick();
+    const timer = setInterval(tick, 1000);
     try {
       const timeout = new Promise((_, reject) => { setTimeout(() => reject(new Error('Timed out')), 240000); });
       const { data, error } = await Promise.race([sb.functions.invoke('concierge-report', { body: payload }), timeout]);
       if (error) {
+        // No response at all (not deployed, offline, or blocked) vs. an error message from the function.
+        if (error.name === 'FunctionsFetchError') throw new Error("couldn't reach the report service. It may not be deployed yet, or you may be offline.");
         let msg = '';
         try { msg = (await error.context?.json?.())?.error || ''; } catch (_) { /* ignore */ }
         throw new Error(msg || error.message);
@@ -475,17 +622,21 @@ const ConciergeReport = (() => {
       draft.output = { html: cleanHtml(data.email_html), review: data.review_needed || [], generatedAt: new Date().toISOString(), edited: false };
       save();
       renderOutput();
+      status.hidden = true;
       $r('#report-output').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (err) {
       console.error('Concierge report:', err);
-      toast(`Couldn't draft the report: ${err.message}`, 'error');
+      // Shown inside the dialog: toasts sit behind an open dialog.
+      status.className = 'report-status error';
+      status.textContent = `Couldn't draft the report: ${err.message} Your screenshots and inputs are still saved.`;
     } finally {
+      clearInterval(timer);
       setBusy(btn, false);
     }
   }
 
-  async function copy() {
-    const preview = $r('#report-preview');
+  async function copy(preview) {
+    if (!preview) return;
     try {
       await navigator.clipboard.write([new ClipboardItem({
         'text/html': new Blob([preview.innerHTML], { type: 'text/html' }),

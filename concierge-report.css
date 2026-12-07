@@ -26,6 +26,18 @@
 .report-thumbs button { position: absolute; top: -6px; right: -6px; min-height: 0; width: 22px; height: 22px; padding: 0; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
 .report-file { align-self: flex-start; cursor: pointer; }
 
+.report-status { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; padding: 10px 14px; border-radius: var(--radius-control); background: var(--accent-soft); color: var(--text); font-size: .9rem; }
+.report-status.error { background: var(--danger-soft); color: var(--danger); font-weight: 550; }
+.report-spinner { width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: report-spin .8s linear infinite; flex-shrink: 0; }
+@keyframes report-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .report-spinner { animation-duration: 2.4s; } }
+
+.report-compare { flex-direction: row; align-items: center; gap: 8px; font-size: .9rem; }
+.report-compare select { width: auto; }
+.report-past { border: 1px solid var(--border); border-radius: var(--radius-card); padding: 8px 12px; }
+.report-past summary { cursor: pointer; }
+.report-past .note-preview { margin-top: 8px; max-height: 40vh; }
+
 .report-review { background: var(--warn-soft); color: var(--warn); border-radius: var(--radius-control); padding: 10px 14px; }
 .report-review ul { margin: 6px 0 0; padding-left: 1.2em; }
 
