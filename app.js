@@ -1185,21 +1185,47 @@ $('#log-dynamic').addEventListener('input', (e) => {
 /* Sentences that mention "pending" in Description or Action taken are moved to Pending action,
    so the shift note lists them under "Pending:". A leading "Pending" is dropped because the
    note already labels the line, e.g. "Pending response from Evan." -> "Response from Evan." */
+/* Each sentence is split at the word "pending": what comes before stays, what comes after moves.
+   "Sent agreement on DocuSign, pending signature." -> "Sent agreement on DocuSign." + "Signature." */
+function splitPending(text) {
+  const sentences = String(text || '').match(/[^.!?\n]+[.!?]*\s*|\n+/g) || [];
+  const cap = (t) => (t ? t[0].toUpperCase() + t.slice(1) : '');
+  const kept = [];
+  const moved = [];
+  sentences.forEach((s) => {
+    const m = s.match(/\bpending\b/i);
+    // "Nothing pending." / "No pending items." are not pending actions.
+    if (!m || /\b(no|nothing|not)\s*$/i.test(s.slice(0, m.index))) return kept.push(s);
+    const before = s.slice(0, m.index).replace(/[\s,;:–—-]+(and|but|still|now|currently|is|are)?[\s,;:–—-]*$/i, '').trim();
+    const after = s.slice(m.index + m[0].length).replace(/^[\s:–—-]+/, '').trim();
+    const end = /[.!?]$/.test(after) ? '' : '.';
+    if (before) kept.push(`${cap(before)}${/[.!?]$/.test(before) ? '' : '.'} `);
+    if (after) moved.push(cap(after) + end);
+  });
+  return { rest: kept.join('').trim(), moved };
+}
+
+const addPending = (existing, moved) => {
+  const cur = String(existing || '').trim();
+  return [cur, ...moved.filter((m) => !cur.toLowerCase().includes(m.toLowerCase()))].filter(Boolean).join(' ');
+};
+
 function movePendingSentences(el) {
   const pendingEl = logForm.elements.pendingAction;
   if (!el || !pendingEl || !['description', 'actionTaken'].includes(el.name)) return false;
-  const sentences = el.value.match(/[^.!?\n]+[.!?]*\s*|\n+/g) || [];
-  const isPending = (s) => /\bpending\b/i.test(s);
-  const moved = sentences.filter(isPending).map((s) => {
-    const t = s.trim().replace(/^pending\b[\s:–—-]*/i, '');
-    return t ? t[0].toUpperCase() + t.slice(1) : '';
-  }).filter(Boolean);
+  const { rest, moved } = splitPending(el.value);
   if (!moved.length) return false;
-  el.value = sentences.filter((s) => !isPending(s)).join('').trim();
-  const existing = pendingEl.value.trim();
-  const fresh = moved.filter((m) => !existing.toLowerCase().includes(m.toLowerCase()));
-  pendingEl.value = [existing, ...fresh].filter(Boolean).join(' ');
+  el.value = rest;
+  pendingEl.value = addPending(pendingEl.value, moved);
   return true;
+}
+
+/* Same move for logs saved before this existed, applied when the shift note is built. */
+function withPendingSplit(l) {
+  const d = splitPending(l.description);
+  const a = splitPending(l.actionTaken);
+  if (!d.moved.length && !a.moved.length) return l;
+  return { ...l, description: d.rest, actionTaken: a.rest, pendingAction: addPending(l.pendingAction, [...d.moved, ...a.moved]) };
 }
 
 $('#log-dynamic').addEventListener('change', (e) => {
@@ -1551,7 +1577,8 @@ function guestSuiteHeading(l) {
 function buildShiftNote(date, shift, building) {
   const logs = state.logs
     .filter((l) => l.date === date && (!shift || l.shift === shift))
-    .sort((a, b) => (SHIFT_RANK[a.shift] ?? 0) - (SHIFT_RANK[b.shift] ?? 0) || (a.createdAt || '').localeCompare(b.createdAt || ''));
+    .sort((a, b) => (SHIFT_RANK[a.shift] ?? 0) - (SHIFT_RANK[b.shift] ?? 0) || (a.createdAt || '').localeCompare(b.createdAt || ''))
+    .map(withPendingSplit);
   const entries = (section, subtype) => logs.filter((l) => l.section === section && (!subtype || l.subtype === subtype));
 
   const blocks = [];
@@ -2527,11 +2554,11 @@ async function saveQuickLog(form, dest, fields, edited) {
   const def = destDef(dest);
   const details = { quickLine: ui.quick.text.trim(), ...(edited ? { quickEdited: true } : {}) };
   ['touchpoint', 'gift', 'giftStatus', 'checkOut'].forEach((k) => { if (fields[k]) details[k] = fields[k]; });
-  const rec = {
+  const rec = withPendingSplit({
     date: today(), shift: currentShift(), section, subtype: logSubtype(sec, def, fields.unit), unit: fields.unit || '',
     category: logCategory(sec, def, fields.category), description: fields.description || '', actionTaken: fields.actionTaken || '',
     pendingAction: fu.on ? fu.title : '', guestSuite: fields.guestSuite || '', checkIn: '', details,
-  };
+  });
   const btn = $('button[type="submit"]', form);
   setBusy(btn, true, 'Saving…');
   const res = await db(() => sb.from('shift_logs').insert(logToRow(rec)).select().single());
