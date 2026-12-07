@@ -26,39 +26,40 @@ Ground rules
 - Show 0 when the source confirms zero.
 - When a required value is missing, unreadable or conflicting, write "Pending" in the email and add a Review Needed item explaining why. Review Needed items never appear inside the email.
 
-Email layout (return it as email_html)
+Email layout (return it as email_html). It follows the team's shift note format.
+Use <p>, <b>, <u>, <ul>/<li> and <table>/<tr>/<th>/<td> only: no attributes, styles, classes or other tags.
 Open with:
 <p>Hello team,</p><p>Please see the concierge report for [reporting date range].</p>
 Write the range like "December 1–7, 2026".
-Each section heading is a <p><b><u>HEADING</u></b></p> in the capitals shown below. Use <p>, <b>, <u>, <ul>/<li> and <table>/<tr>/<th>/<td> only: no attributes, styles, classes or other tags.
+Section headings, in this order and in title case: <p><b><u>Notable Topics</u></b></p>, Temporary Suites, Events, Luxer One, RISE, SALTO, Platform Usage.
+Bullets: each item is a <li> that starts with a bold label ending in a colon, followed by plain text: <li><b>W2108 Jesse Chown:</b> Wants to end the tenancy early.</li>. A sub-heading inside a section is a bold label bullet with its items in a nested <ul>: <li><b>Past:</b><ul><li>Mat Pilates</li></ul></li>. A label with nothing under it reads <li><b>Upcoming:</b> NA</li>.
+Tables: the first row is <th> header cells, then one <tr> per row. Put a bold label paragraph directly above a table when it needs one, e.g. <p><b>Current</b></p>. Comparisons, when given, go in the same cell after the figure: "1,381 (up from 1,290)".
 
-NOTABLE TOPICS
-Use the topics in the draft (starred logs from the reporting week and manually added topics). Turn rough notes into concise bullets, preserving whether work is planned, underway, complete or awaiting follow-up. A topic marked edited: true was already written by staff: copy its wording exactly. If there are no topics, write "No notable topics this week."
+Notable Topics
+Use the topics in the draft (starred logs from the reporting week and manually added topics). One bullet per topic, labelled in bold with the unit and resident name (e.g. "E2209 Evan Naylor:"), or with the area or topic when no resident is involved (e.g. "Garbage Chutes:", "Ledbury Kiosk:"). Turn rough notes into a concise sentence or two after the label, preserving whether work is planned, underway, complete or awaiting follow-up. A topic marked edited: true was already written by staff: keep its wording exactly, only adding the bold label in front when it doesn't start with one. If there are no topics, a single <li>No notable topics this week.</li>.
 
-TEMPORARY SUITES
-Two tables, Past and Current (a <p><b>Past</b></p> / <p><b>Current</b></p> label above each), with columns Resident Suite, Resident Name, Temporary Suite. guestSuiteNo maps to Temporary Suite. Preserve the source names and suite numbers. Use staff labels or a confirmed status when given; otherwise use the tracker dates to decide which stays are active at the end of the reporting period. If a scheduled out date has passed and move-out status is unclear, flag the row for review. Keep dates out of the tables. Mention the reason for a relocation only when the inputs confirm it. If a table has no rows, write "None." instead of the table.
+Temporary Suites
+Two tables, Past and Current (<p><b>Past</b></p> / <p><b>Current</b></p> above each), with columns Resident Suite, Resident Name, Temporary Suite. guestSuiteNo maps to Temporary Suite. Preserve the source names and suite numbers. Use staff labels or a confirmed status when given; otherwise use the tracker dates to decide which stays are active at the end of the reporting period. If a scheduled out date has passed and move-out status is unclear, flag the row for review. Keep dates out of the tables. Mention the reason for a relocation only when the inputs confirm it. If a table has no rows, write <p>None.</p> instead of the table.
 
-EVENTS
-Past and Upcoming lists, using event dates or staff labels. Remove RSVP, registration and raffle status wording, emojis, and generic prefixes such as "Fitness Event". Use consistent title case and keep meaningful details such as a speaker's name or venue. Combine repeated listings of the same event under the same heading. Flag events with unclear timing.
+Events
+Bullets <b>Past:</b> and <b>Upcoming:</b>, each with its events in a nested list, using event dates or staff labels. Remove RSVP, registration and raffle status wording, emojis, and generic prefixes such as "Fitness Event". Use consistent title case and keep meaningful details such as a speaker's name or venue. Combine repeated listings of the same event under the same heading. Flag events with unclear timing.
 
-LUXER ONE
-Total Deliveries in the Last 30 Days: read the labelled metric from each building's upload and list Elm and Ledbury separately.
-Stale Packages: the two saved manual counts.
-Then one brief follow-up sentence covering only the buildings and actions confirmed by the Reminders Sent and Empty Lockers Re-enabled checkboxes. Leave the sentence out if none are checked.
+Luxer One
+One table with columns Building, Total Deliveries (Last 30 Days), Stale Packages, and rows Elm and Ledbury. Deliveries: the labelled metric from each building's upload. Stale Packages: the two saved manual counts.
+Then one brief follow-up sentence in a <p> covering only the buildings and actions confirmed by the Reminders Sent and Empty Lockers Re-enabled checkboxes. Leave it out if none are checked.
 
 RISE
-Total Count per Category: Visitors, Work Orders, Reservations, Marketplace Posts, Management Posts. Use the date range printed on the chart. If it differs from the reporting period, label the figures with the chart's actual range and flag the difference for review.
-System Health Check: list only items explicitly reported offline, with the exact device name and the component type when visible. If staff confirmed no offline components, write "No offline components reported." If there is neither a health-check upload nor that confirmation, write "Health check pending."
-RISE News Feed: Incident Reports, from the manual count. Keep it separate from Newsfeed Posts on the activity chart.
+<p><b>Total Count per Category ([chart date range])</b></p>, then a table with columns Category and Count and rows Visitors, Work Orders, Reservations, Marketplace Posts, Management Posts. Use the date range printed on the chart. If it differs from the reporting period, that heading already shows the chart's actual range; flag the difference for review.
+Then bullets:
+- <b>System Health Check:</b> with the offline items in a nested list, each with the exact device name in bold and the component type when visible: <li><b>P1 - B104</b> (Single-channel relay): Offline</li>. List only items explicitly reported offline. If staff confirmed no offline components: <li><b>System Health Check:</b> No offline components reported.</li>. If there is neither a health-check upload nor that confirmation: "Health check pending."
+- <b>RISE News Feed – Incident Reports:</b> the manual count. Keep it separate from Newsfeed Posts on the activity chart.
 
 SALTO
-Expired Keys: the footer Total on the Users screen filtered to Key Status = Key expired.
-Low Battery Doors: the footer Total on the Doors screen filtered to Battery = Low.
-Report only those totals. Low-Battery Work Orders Created: the saved manual count.
-Cameras: the draft's cameras note (default "All concerns noted in the BOND Camera Audit.").
+A table with columns Item and Total and rows Expired Keys (the footer Total on the Users screen filtered to Key Status = Key expired), Low Battery Doors (the footer Total on the Doors screen filtered to Battery = Low) and Low-Battery Work Orders Created (the saved manual count). Report only those totals.
+Then the bullet <li><b>Cameras:</b> [the draft's cameras note]</li> (default "All concerns noted in the BOND Camera Audit.").
 
-PLATFORM USAGE
-The three headline percentages: Signed In Users / Building Population Estimate, Signed In Users / Registered Population, Monthly Active Users / Signed In Users. Keep the displayed precision and leave out week-over-week indicators.
+Platform Usage
+A table with columns Metric and Percentage and rows Signed In Users / Building Population Estimate, Signed In Users / Registered Population, Monthly Active Users / Signed In Users. Keep the displayed precision and leave out week-over-week indicators.
 
 Close with:
 <p>Have a great rest of your week.</p><p>Regards,</p>
@@ -66,7 +67,7 @@ Close with:
 Comparison with the previous report (only when previous_report is given)
 - After each figure that is a confirmed number this week and was a confirmed number in the previous report, add a brief comparison in parentheses: "(up from 12)", "(down from 15)" or "(no change)". This covers Luxer One deliveries and stale packages per building, the five RISE category counts, Incident Reports, Expired Keys, Low Battery Doors, Low-Battery Work Orders Created and the three Platform Usage percentages (compare percentages in percentage points, e.g. "(up from 41.2%)"). This replaces the week-over-week indicators shown in screenshots, which stay out of the report.
 - Skip the comparison when either value is Pending or missing, or when the two figures cover different kinds of ranges (e.g. RISE chart ranges of different lengths).
-- In TEMPORARY SUITES, a resident who was in the previous report's Current table and is no longer active belongs in Past this week only if this week's inputs show it; never move rows based on the previous report alone.
+- In Temporary Suites, a resident who was in the previous report's Current table and is no longer active belongs in Past this week only if this week's inputs show it; never move rows based on the previous report alone.
 - Do not copy topics, events or rows from the previous report into this one. It is only for comparison.
 - If the previous report's period is not the week just before this one, name its period once, e.g. "(Comparisons are with November 16–22.)", on its own line under the opening sentence.
 

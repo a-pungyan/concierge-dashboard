@@ -243,27 +243,53 @@ const ConciergeReport = (() => {
   /* ----- Output: keep only simple formatting tags, then add Outlook-friendly styles ----- */
   const ALLOWED_TAGS = new Set(['P', 'BR', 'B', 'STRONG', 'U', 'I', 'EM', 'UL', 'OL', 'LI', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD']);
   const STYLE = {
-    P: 'margin:0', UL: 'margin-top:0;margin-bottom:0;padding-left:0.3in', OL: 'margin-top:0;margin-bottom:0;padding-left:0.3in', LI: 'margin:0',
-    TABLE: 'border-collapse:collapse;margin:4px 0', TH: 'border:1px solid #808080;padding:2px 8px;text-align:left;font-weight:bold', TD: 'border:1px solid #808080;padding:2px 8px',
+    P: 'margin:0', LI: 'margin:0',
+    TABLE: 'border-collapse:collapse;margin:0', TH: 'border:1px solid #808080;padding:2px 10px;text-align:left;font-weight:bold;background:#F2F2F2', TD: 'border:1px solid #808080;padding:2px 10px',
   };
+  const blankP = () => Object.assign(document.createElement('p'), { innerHTML: '&nbsp;' });
+  /* Keeps simple formatting only, then lays the email out like the shift note: disc / circle /
+     square bullets by depth, a blank line between top-level bullets, before each section
+     heading, and around tables and lists. Inline styles so Outlook keeps them. */
   function cleanHtml(html) {
     const t = document.createElement('template');
     t.innerHTML = String(html || '');
-    const walk = (node) => {
+    const walk = (node, depth) => {
       [...node.children].forEach((el) => {
-        walk(el);
+        const isList = el.tagName === 'UL' || el.tagName === 'OL';
+        walk(el, depth + (isList ? 1 : 0));
         if (!ALLOWED_TAGS.has(el.tagName)) {
           if (['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT'].includes(el.tagName)) el.remove();
           else el.replaceWith(...el.childNodes);
           return;
         }
         [...el.attributes].forEach((a) => el.removeAttribute(a.name));
-        if (STYLE[el.tagName]) el.setAttribute('style', STYLE[el.tagName]);
+        if (isList) el.setAttribute('style', `margin-top:0;margin-bottom:0;padding-left:0.3in;list-style-type:${NOTE_BULLETS[Math.min(depth, 2)]}`);
+        else if (STYLE[el.tagName]) el.setAttribute('style', STYLE[el.tagName]);
       });
     };
-    walk(t.content);
-    // A blank line before each section heading and after the greeting, as in the shift note.
-    return `<div style="${NOTE_FONT}">${t.innerHTML.replace(/(<p style="margin:0"><(?:b|strong)><u>)/g, '<p style="margin:0">&nbsp;</p>$1')}</div>`;
+    walk(t.content, 0);
+    const root = t.content;
+    // Top-level bullets are spaced apart (a blank paragraph inside the item, as Outlook ignores list margins).
+    [...root.children].filter((el) => el.tagName === 'UL' || el.tagName === 'OL').forEach((list) => {
+      const items = [...list.children].filter((li) => li.tagName === 'LI');
+      items.slice(0, -1).forEach((li) => li.appendChild(Object.assign(blankP(), { style: 'margin:0' })));
+    });
+    const text = (el) => (el?.textContent || '').trim();
+    const isHeading = (el) => el?.tagName === 'P' && /^(B|STRONG)$/.test(el.firstElementChild?.tagName || '') && el.firstElementChild.firstElementChild?.tagName === 'U';
+    const blank = () => Object.assign(blankP(), { style: 'margin:0' });
+    [...root.children].forEach((el) => {
+      const next = el.nextElementSibling;
+      if (isHeading(el) && el.previousElementSibling) el.before(blank());
+      else if (el.tagName === 'P' && /^Have a great/i.test(text(el)) && el.previousElementSibling) el.before(blank());
+      if (!next || isHeading(next)) return;
+      if (['TABLE', 'UL', 'OL'].includes(el.tagName) || (el.tagName === 'P' && /^Hello/i.test(text(el)))) el.after(blank());
+    });
+    // Never two blank lines in a row.
+    [...root.children].forEach((el) => {
+      const isBlank = (x) => x?.tagName === 'P' && x.innerHTML === '&nbsp;';
+      if (isBlank(el) && isBlank(el.previousElementSibling)) el.remove();
+    });
+    return `<div style="${NOTE_FONT}">${t.innerHTML}</div>`;
   }
 
   /* ----- Dialog ----- */
@@ -407,6 +433,9 @@ const ConciergeReport = (() => {
     $r('#report-output').hidden = !out;
     if (!out) return;
     $r('#report-preview').innerHTML = out.html;
+    // Same as the shift note: thicken bold on screen when this computer lacks Calibri Bold.
+    const fakeBold = typeof calibriBoldAvailable === 'function' && !calibriBoldAvailable();
+    $r('#report-preview').classList.toggle('fake-bold', fakeBold);
     $r('#report-output-meta').textContent = `Drafted ${new Date(out.generatedAt).toLocaleString('en-CA', { dateStyle: 'medium', timeStyle: 'short' })}${out.edited ? ' · edited' : ''}. Your edits are saved.`;
     const review = $r('#report-review');
     review.hidden = !out.review?.length;
@@ -435,7 +464,7 @@ const ConciergeReport = (() => {
     $r('#report-history').innerHTML = history.length ? history.map((h) => `
       <details class="report-past">
         <summary><strong>${esc(periodLabel(h.period))}</strong> <span class="muted small">saved ${esc(new Date(h.savedAt).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' }))}</span></summary>
-        <div class="note-preview" data-past-preview="${esc(h.id)}">${h.html}</div>
+        <div class="note-preview${typeof calibriBoldAvailable === 'function' && !calibriBoldAvailable() ? ' fake-bold' : ''}" data-past-preview="${esc(h.id)}">${h.html}</div>
         <div class="dialog-actions">
           <button type="button" class="btn btn-sm btn-ghost" data-past-delete="${esc(h.id)}">Delete</button>
           <span class="spacer"></span>

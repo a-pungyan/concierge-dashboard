@@ -49,3 +49,6 @@
 @media (max-width: 600px) {
   .report-checks { grid-template-columns: 1fr; }
 }
+
+/* Table headers in the report preview: same on-screen bold fix as <b> in the shift note */
+.note-preview.fake-bold th { -webkit-text-stroke: 0.035em currentColor; }
