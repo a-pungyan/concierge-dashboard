@@ -112,6 +112,25 @@ const ConciergeReport = (() => {
     });
   }
 
+  /* Splits a pasted summary into topics: one per bullet or numbered item, with wrapped lines
+     joined back on. Markdown bold is dropped. With no bullets at all, each paragraph is a topic. */
+  function parseTopicList(text) {
+    const clean = (t) => t.replace(/\*\*|__/g, '').replace(/\s+/g, ' ').trim();
+    const lines = String(text || '').replace(/\r/g, '').split('\n');
+    const bullet = /^\s*(?:[-*•▪◦–]|\d+[.)])\s+(.*)$/;
+    const items = [];
+    let current = null;
+    lines.forEach((line) => {
+      const m = line.match(bullet);
+      if (m) { current = [m[1]]; items.push(current); }
+      else if (!line.trim()) current = null;
+      else if (current && /^\s+/.test(line)) current.push(line.trim()); // wrapped bullet text
+      else current = null;
+    });
+    if (items.length) return items.map((parts) => clean(parts.join(' '))).filter(Boolean);
+    return String(text || '').split(/\n\s*\n/).map(clean).filter(Boolean);
+  }
+
   /* ----- Screenshots ----- */
   async function shrink(file) {
     const bitmap = await createImageBitmap(file);
@@ -190,7 +209,15 @@ const ConciergeReport = (() => {
         <h3>Notable topics</h3>
         <p class="muted small">Star (☆) a shift log to add it here. Untick a topic to leave it out. Anything you rewrite is kept word for word.</p>
         <div id="report-topics" class="stack"></div>
-        <button type="button" class="btn btn-sm" data-report-add-topic>+ Add topic</button>
+        <div class="report-topic-actions">
+          <button type="button" class="btn btn-sm" data-report-add-topic>+ Add topic</button>
+          <button type="button" class="btn btn-sm" data-report-paste-toggle aria-expanded="false" aria-controls="report-paste">Paste a list</button>
+        </div>
+        <div id="report-paste" class="stack" hidden>
+          <label>Paste a summary or list<textarea rows="6" id="report-paste-text" placeholder="- W2108 Jesse Chown wants to end the tenancy early…&#10;- Ledbury kiosk at the main entrance froze…"></textarea></label>
+          <p class="muted small">Each bullet becomes its own topic. Headings and other text around the bullets are left out.</p>
+          <div><button type="button" class="btn btn-sm btn-primary" data-report-paste-add>Add as topics</button></div>
+        </div>
       </section>
 
       <section class="report-section">
@@ -337,6 +364,26 @@ const ConciergeReport = (() => {
       renderTopics();
       save();
       return dialog.querySelector(`[data-topic-text="${draft.topics.length - 1}"]`)?.focus();
+    }
+    if (t.matches('[data-report-paste-toggle]')) {
+      const box = $r('#report-paste');
+      box.hidden = !box.hidden;
+      t.setAttribute('aria-expanded', String(!box.hidden));
+      if (!box.hidden) $r('#report-paste-text').focus();
+      return;
+    }
+    if (t.matches('[data-report-paste-add]')) {
+      const area = $r('#report-paste-text');
+      const have = new Set(draft.topics.map((x) => x.text.trim().toLowerCase()));
+      const fresh = parseTopicList(area.value).filter((x) => !have.has(x.toLowerCase()));
+      if (!fresh.length) return toast('No new topics found. Put each topic on its own line starting with - or •.', 'error');
+      fresh.forEach((text, n) => draft.topics.push({ id: `paste-${Date.now()}-${n}`, text, enabled: true, edited: false }));
+      area.value = '';
+      $r('#report-paste').hidden = true;
+      $r('[data-report-paste-toggle]').setAttribute('aria-expanded', 'false');
+      renderTopics();
+      save();
+      return toast(`Added ${fresh.length} topic${fresh.length === 1 ? '' : 's'}. Untick any you don't want in the report.`);
     }
     if (t.dataset.topicRemove != null) {
       const [topic] = draft.topics.splice(+t.dataset.topicRemove, 1);

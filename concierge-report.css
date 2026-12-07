@@ -6,6 +6,7 @@
 .report-section h4 { font-size: .95rem; }
 .report-checks { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
 
+.report-topic-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .report-topic { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: start; }
 .report-topic input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; margin-top: 10px; }
 .report-topic textarea { min-height: 0; }
