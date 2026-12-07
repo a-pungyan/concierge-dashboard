@@ -65,6 +65,18 @@ npx supabase secrets set ANTHROPIC_API_KEY=your-key --project-ref yodrtjrweyrnwn
 npx supabase functions deploy quick-log-ai --project-ref yodrtjrweyrnwnsqrcom
 ```
 
+## Concierge report (one account only)
+
+The weekly Elm–Ledbury concierge report is only shown to the emails in `REPORT_EMAILS` (`concierge-report.js`, and again on the server in `supabase/functions/concierge-report`). Open it from the overview or the menu. Star (☆) shift logs to add them to Notable Topics, drop each screenshot into its labelled box, fill in the counts and checkboxes, then **Draft report with Claude**. The draft, screenshots and stars are kept in that browser only. Anything Claude couldn't confirm is marked Pending and listed under Review needed.
+
+It uses the same `ANTHROPIC_API_KEY` secret as the Quick log. Deploy it with:
+
+```
+npx supabase functions deploy concierge-report --project-ref yodrtjrweyrnwnsqrcom
+```
+
+To allow another account, set `npx supabase secrets set REPORT_EMAILS=a@example.com,b@example.com --project-ref yodrtjrweyrnwnsqrcom` and add the email to `REPORT_EMAILS` in `concierge-report.js`.
+
 ## Files
 
 - `index.html` contains the page shell and dialogs.

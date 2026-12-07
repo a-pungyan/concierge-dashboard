@@ -574,6 +574,7 @@ function logItem(l, ts) {
         <span class="badge cat${SECTION_BY_ID[l.section] ? ` log-type-${l.section}` : ''}">${hl(logTypeLabel(l), ts)}</span>
         <span class="muted">${esc(l.shift)} · ${esc(fmtDate(l.date))} · <span title="${esc(l.author)}">by ${esc(authorLabel(l.author, l.createdBy))}</span></span>
         <span class="spacer"></span>
+        ${typeof reportStarButton === 'function' ? reportStarButton(l) : ''}
         <button type="button" class="btn btn-sm btn-ghost" data-action="duplicate-log" data-id="${l.id}" aria-label="Duplicate log: ${esc(title)}">Duplicate</button>
         ${canEditLog(l) ? `<button type="button" class="btn btn-sm btn-ghost" data-action="edit-log" data-id="${l.id}" aria-label="Edit log: ${esc(title)}">Edit</button>` : ''}
       </div>
@@ -641,6 +642,7 @@ function viewOverview() {
         <button type="button" class="btn" data-action="new-fu">+ Follow-up</button>
         <button type="button" class="btn" data-action="shift-note">Shift note</button>
         <button type="button" class="btn" data-notice-open>Notice of Entry</button>
+        ${typeof reportAllowed === 'function' && reportAllowed() ? '<button type="button" class="btn" data-report-open>Concierge report</button>' : ''}
       </div>
     </div>
     <div class="team-filter" role="group" aria-label="Show actionable items for">

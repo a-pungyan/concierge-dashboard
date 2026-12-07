@@ -1,0 +1,36 @@
+/* Concierge report dialog (concierge-report.js) */
+.report-dialog { width: min(920px, calc(100vw - 24px)); }
+.report-head { display: flex; align-items: flex-start; gap: 12px; justify-content: space-between; }
+.report-section { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--border); padding-top: 14px; }
+.report-section h3 { font-size: 1rem; }
+.report-section h4 { font-size: .95rem; }
+.report-checks { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+
+.report-topic { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: start; }
+.report-topic input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; margin-top: 10px; }
+.report-topic textarea { min-height: 0; }
+
+.report-slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.report-slot {
+  display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;
+  border: 1px dashed var(--field-border, var(--border)); border-radius: var(--radius-card); background: var(--surface);
+}
+.report-slot.filled { border-style: solid; }
+.report-slot.drag, .report-slot:focus-visible { outline: none; box-shadow: var(--focus); }
+.report-slot-head { display: flex; flex-direction: column; gap: 2px; }
+.report-thumbs { display: flex; flex-wrap: wrap; gap: 6px; }
+.report-thumbs:empty { display: none; }
+.report-thumbs figure { position: relative; margin: 0; }
+.report-thumbs img { display: block; width: 72px; height: 54px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); }
+.report-thumbs button { position: absolute; top: -6px; right: -6px; min-height: 0; width: 22px; height: 22px; padding: 0; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.report-file { align-self: flex-start; cursor: pointer; }
+
+.report-review { background: var(--warn-soft); color: var(--warn); border-radius: var(--radius-control); padding: 10px 14px; }
+.report-review ul { margin: 6px 0 0; padding-left: 1.2em; }
+
+.report-star { font-size: 1rem; line-height: 1; }
+.report-star.on { color: #c58b00; }
+
+@media (max-width: 600px) {
+  .report-checks { grid-template-columns: 1fr; }
+}
