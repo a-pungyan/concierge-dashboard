@@ -145,9 +145,55 @@ const ConciergeReport = (() => {
     renderHistory();
   }
 
+  /* Each reporting period keeps its own draft (screenshots, counts, topics, report), so
+     choosing new dates starts clean and choosing old dates brings that week back. The
+     plain user key holds whichever draft was open last. */
+  const periodDraftKey = (p) => `draft:${draftKey()}:${p.start}|${p.end}`;
+  const withDefaults = (saved) => {
+    const base = blankDraft();
+    return { ...base, ...saved, inputs: { ...base.inputs, ...saved.inputs } };
+  };
+  function freshDraft(period, from) {
+    const d = blankDraft();
+    if (period) d.period = { ...period };
+    // Keep a cameras note that was changed on purpose; it's usually the same each week.
+    const cameras = from?.inputs?.cameras;
+    if (cameras && cameras !== CAMERAS_DEFAULT) d.inputs.cameras = cameras;
+    return d;
+  }
+  const putDraft = (d) => idbDo('readwrite', (s) => { s.put(d, periodDraftKey(d.period)); return s.put(d, draftKey()); });
+  const getPeriodDraft = async (period) => {
+    try {
+      const saved = await idbDo('readonly', (s) => s.get(periodDraftKey(period)));
+      return saved ? withDefaults(saved) : null;
+    } catch (_) { return null; }
+  };
+  async function pruneDrafts() {
+    const cutoff = dayOffset(-HISTORY_DAYS);
+    const prefix = `draft:${draftKey()}:`;
+    try {
+      const keys = await idbDo('readonly', (s) => s.getAllKeys());
+      const old = (keys || []).filter((k) => typeof k === 'string' && k.startsWith(prefix) && k.split('|')[1] < cutoff);
+      if (old.length) await idbDo('readwrite', (s) => { old.forEach((k) => s.delete(k)); });
+    } catch (_) { /* ignore */ }
+  }
+  let switchSeq = 0;
+  async function switchPeriod(period) {
+    const mine = ++switchSeq;
+    clearTimeout(saveTimer);
+    const prev = draft;
+    try { await putDraft(prev); } catch (_) { /* ignore */ }
+    const saved = await getPeriodDraft(period);
+    if (mine !== switchSeq) return;
+    draft = saved || freshDraft(period, prev);
+    syncStarredTopics();
+    renderAll();
+    save();
+  }
+
   const save = () => {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => idbDo('readwrite', (s) => s.put(draft, draftKey())).then(() => {
+    saveTimer = setTimeout(() => putDraft(draft).then(() => {
       if (!draft.output) return;
       fileReport();
       renderHistory();
@@ -161,8 +207,11 @@ const ConciergeReport = (() => {
   async function load() {
     try {
       const saved = await idbDo('readonly', (s) => s.get(draftKey()));
-      const base = blankDraft();
-      draft = saved ? { ...base, ...saved, inputs: { ...base.inputs, ...saved.inputs } } : base;
+      const current = blankDraft().period;
+      // A draft for a week that has already passed is set aside, and the dialog opens on
+      // the latest week (its own saved draft if there is one, otherwise a clean one).
+      if (saved && saved.period?.end >= current.start) draft = withDefaults(saved);
+      else draft = (await getPeriodDraft(current)) || freshDraft(current, saved);
     } catch (err) {
       console.error('Report draft:', err);
       draft = blankDraft();
@@ -300,7 +349,7 @@ const ConciergeReport = (() => {
   dialog.innerHTML = `
     <div class="dialog-body">
       <header class="report-head">
-        <div><h2 id="report-title">Concierge report</h2><p class="muted small">Elm–Ledbury weekly report. The draft is saved in this browser as you go.</p></div>
+        <div><h2 id="report-title">Concierge report</h2><p class="muted small">Elm–Ledbury weekly report. Each reporting period keeps its own draft in this browser. New dates start a clean one.</p></div>
         <button type="button" class="btn btn-ghost" data-report-close>Close</button>
       </header>
 
@@ -355,7 +404,7 @@ const ConciergeReport = (() => {
       </section>
 
       <div class="dialog-actions">
-        <button type="button" class="btn btn-ghost" data-report-new>Start a new week</button>
+        <button type="button" class="btn btn-ghost" data-report-new>Clear this draft</button>
         <span class="spacer"></span>
         <label class="report-compare">Compare with<select data-report-compare></select></label>
         <button type="button" class="btn btn-primary" data-report-generate>Draft report with Claude</button>
@@ -535,7 +584,7 @@ const ConciergeReport = (() => {
 
   async function open() {
     if (!reportAllowed()) return;
-    await Promise.all([load(), loadHistory()]);
+    await Promise.all([load(), loadHistory(), pruneDrafts()]);
     syncStarredTopics();
     renderAll();
     save();
@@ -546,10 +595,11 @@ const ConciergeReport = (() => {
   dialog.addEventListener('input', (e) => {
     const el = e.target;
     if (el.dataset.reportPeriod) {
-      draft.period[el.dataset.reportPeriod] = el.value;
-      syncStarredTopics();
-      renderTopics();
-      renderHistory();
+      const period = { ...draft.period, [el.dataset.reportPeriod]: el.value };
+      // Wait until both dates make a real period before switching drafts.
+      if (!period.start || !period.end || period.end < period.start) return;
+      if (period.start === draft.period.start && period.end === draft.period.end) return;
+      return switchPeriod(period);
     } else if (el.dataset.reportInput) {
       draft.inputs[el.dataset.reportInput] = el.type === 'checkbox' ? el.checked : el.value;
     } else if (el.dataset.topicText != null) {
@@ -617,11 +667,8 @@ const ConciergeReport = (() => {
       return save();
     }
     if (t.matches('[data-report-new]')) {
-      if (!confirm('Start a new week? This clears the screenshots, counts, topics and the drafted report. Starred logs stay starred.')) return;
-      const cameras = draft.inputs.cameras;
-      draft = blankDraft();
-      // Keep a cameras note that was changed on purpose; it's usually the same each week.
-      if (cameras && cameras !== CAMERAS_DEFAULT) draft.inputs.cameras = cameras;
+      if (!confirm('Clear the draft for these dates? This removes its screenshots, counts, topics and drafted report. Starred logs stay starred, and saved past reports are kept.')) return;
+      draft = freshDraft(draft.period, draft);
       syncStarredTopics();
       renderAll();
       return save();
@@ -682,6 +729,9 @@ const ConciergeReport = (() => {
 
   async function generate(btn) {
     const { start, end } = draft.period;
+    if ($r('[data-report-period="start"]').value !== start || $r('[data-report-period="end"]').value !== end) {
+      return toast('Choose a reporting period that ends after it starts.', 'error');
+    }
     if (!start || !end || end < start) return toast('Choose a reporting period that ends after it starts.', 'error');
     if (draft.output?.edited && !confirm('Draft the report again? Your edits to the current report will be replaced.')) return;
     const uploads = SLOTS.filter((s) => draft.uploads[s.id]?.length).map((s) => ({
