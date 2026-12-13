@@ -11,9 +11,51 @@ const reportStars = () => {
   try { return new Set(JSON.parse(localStorage.getItem(REPORT_STARS_KEY) || '[]')); } catch (_) { return new Set(); }
 };
 
+/* Stars are also saved to Supabase (concierge_report_stars), so they survive cleared browser
+   data and show on any computer. localStorage is only a fast local copy. The first time a
+   star button is drawn, the server's stars are merged in and local-only ones are uploaded. */
+const REPORT_STARS_TABLE = 'concierge_report_stars';
+let reportStarsSync = null;
+function syncReportStars() {
+  if (reportStarsSync || !currentUser) return reportStarsSync;
+  reportStarsSync = (async () => {
+    const { data, error } = await sb.from(REPORT_STARS_TABLE).select('log_id');
+    if (error) throw error;
+    const server = new Set(data.map((r) => r.log_id));
+    const local = reportStars();
+    const known = new Set((state.logs || []).map((l) => l.id));
+    // Upload local stars the server doesn't have (only for logs that still exist).
+    const missing = [...local].filter((id) => !server.has(id) && known.has(id));
+    if (missing.length) {
+      const { error: upErr } = await sb.from(REPORT_STARS_TABLE).upsert(missing.map((log_id) => ({ log_id })), { onConflict: 'owner,log_id' });
+      if (upErr) throw upErr;
+    }
+    const merged = new Set([...server, ...missing]);
+    try { localStorage.setItem(REPORT_STARS_KEY, JSON.stringify([...merged])); } catch (_) { /* ignore */ }
+    if (merged.size !== local.size || [...merged].some((id) => !local.has(id))) render();
+  })().catch((err) => {
+    console.error('Report stars:', err);
+    reportStarsSync = null; // try again next time (e.g. before the SQL has been run)
+  });
+  return reportStarsSync;
+}
+function saveReportStar(id, on) {
+  if (!currentUser) return;
+  const q = on
+    ? sb.from(REPORT_STARS_TABLE).upsert({ log_id: id }, { onConflict: 'owner,log_id' })
+    : sb.from(REPORT_STARS_TABLE).delete().eq('log_id', id);
+  q.then(({ error }) => {
+    if (error) {
+      console.error('Report star:', error);
+      toast("The star is saved in this browser only. It couldn't be saved to the server.", 'error');
+    }
+  });
+}
+
 /* Called by logItem in app.js: a star toggle on each log card, for the report owner only. */
 function reportStarButton(l) {
   if (!reportAllowed()) return '';
+  if (!reportStarsSync) setTimeout(syncReportStars, 0);
   const on = reportStars().has(l.id);
   return `<button type="button" class="btn btn-sm btn-ghost report-star${on ? ' on' : ''}" data-report-star="${esc(l.id)}" aria-pressed="${on}" title="${on ? 'Remove from' : 'Add to'} the concierge report's Notable Topics">${on ? '★' : '☆'}</button>`;
 }
@@ -70,7 +112,8 @@ const ConciergeReport = (() => {
         remindersElm: false, remindersLedbury: false, reenabledElm: false, reenabledLedbury: false,
         noOfflineConfirmed: false, incidentReports: '', lowBatteryWorkOrders: '', cameras: CAMERAS_DEFAULT,
       },
-      topics: [], // { id, logId?, text, enabled, edited }
+      topics: [], // { id, logId?, text, enabled, edited, pinned? }
+      dismissed: [], // starred log ids removed from this draft (they stay starred)
       output: null, // { html, review, generatedAt }
       compareWith: 'latest', // a past report's id, 'latest' (the most recent earlier one) or '' (no comparison)
     };
@@ -177,6 +220,11 @@ const ConciergeReport = (() => {
       if (old.length) await idbDo('readwrite', (s) => { old.forEach((k) => s.delete(k)); });
     } catch (_) { /* ignore */ }
   }
+  const clearedKey = () => `cleared:${draftKey()}`;
+  let lastCleared = null;
+  async function loadCleared() {
+    try { lastCleared = (await idbDo('readonly', (s) => s.get(clearedKey()))) || null; } catch (_) { lastCleared = null; }
+  }
   let switchSeq = 0;
   async function switchPeriod(period) {
     const mine = ++switchSeq;
@@ -228,10 +276,12 @@ const ConciergeReport = (() => {
   function syncStarredTopics() {
     const stars = reportStars();
     const { start, end } = draft.period;
-    const inPeriod = state.logs.filter((l) => stars.has(l.id) && l.date >= start && l.date <= end);
+    const dismissed = new Set(draft.dismissed || []);
+    const inPeriod = state.logs.filter((l) => stars.has(l.id) && !dismissed.has(l.id) && l.date >= start && l.date <= end);
     const ids = new Set(inPeriod.map((l) => l.id));
     // Drop unstarred or out-of-period logs unless staff already rewrote them.
-    draft.topics = draft.topics.filter((t) => !t.logId || ids.has(t.logId) || t.edited);
+    // Logs added on purpose from outside the dates (pinned) stay while they're starred.
+    draft.topics = draft.topics.filter((t) => !t.logId || ids.has(t.logId) || t.edited || (t.pinned && stars.has(t.logId)));
     inPeriod.forEach((l) => {
       if (!draft.topics.some((t) => t.logId === l.id)) {
         draft.topics.push({ id: `log-${l.id}`, logId: l.id, text: logTopicText(l), enabled: true, edited: false });
@@ -350,7 +400,11 @@ const ConciergeReport = (() => {
     <div class="dialog-body">
       <header class="report-head">
         <div><h2 id="report-title">Concierge report</h2><p class="muted small">Elm–Ledbury weekly report. Each reporting period keeps its own draft in this browser. New dates start a clean one.</p></div>
-        <button type="button" class="btn btn-ghost" data-report-close>Close</button>
+        <div class="report-head-actions">
+          <button type="button" class="btn btn-ghost" data-report-undo-clear hidden>Undo clear</button>
+          <button type="button" class="btn btn-ghost" data-report-new>Clear this draft</button>
+          <button type="button" class="btn btn-ghost" data-report-close>Close</button>
+        </div>
       </header>
 
       <div class="grid-2">
@@ -360,8 +414,9 @@ const ConciergeReport = (() => {
 
       <section class="report-section">
         <h3>Notable topics</h3>
-        <p class="muted small">Star (☆) a shift log to add it here. Untick a topic to leave it out. Anything you rewrite is kept word for word.</p>
+        <p class="muted small">Star (☆) a shift log to add it here. Untick a topic to leave it out, or Remove it from this report (the log stays starred). Anything you rewrite is kept word for word.</p>
         <div id="report-topics" class="stack"></div>
+        <p id="report-stars-elsewhere" class="report-stars-elsewhere small" hidden></p>
         <div class="report-topic-actions">
           <button type="button" class="btn btn-sm" data-report-add-topic>+ Add topic</button>
           <button type="button" class="btn btn-sm" data-report-paste-toggle aria-expanded="false" aria-controls="report-paste">Paste a list</button>
@@ -404,7 +459,6 @@ const ConciergeReport = (() => {
       </section>
 
       <div class="dialog-actions">
-        <button type="button" class="btn btn-ghost" data-report-new>Clear this draft</button>
         <span class="spacer"></span>
         <label class="report-compare">Compare with<select data-report-compare></select></label>
         <button type="button" class="btn btn-primary" data-report-generate>Draft report with Claude</button>
@@ -461,6 +515,18 @@ const ConciergeReport = (() => {
         <textarea rows="2" data-topic-text="${i}" aria-label="Topic">${esc(t.text)}</textarea>
         <button type="button" class="btn btn-sm btn-ghost" data-topic-remove="${i}" aria-label="Remove topic">Remove</button>
       </div>`).join('') : '<p class="empty">No topics yet. Star a log from this period or add one.</p>';
+    const others = starredElsewhere();
+    const note = $r('#report-stars-elsewhere');
+    note.hidden = !others.length;
+    note.innerHTML = others.length ? `${others.length} starred log${others.length === 1 ? ' is' : 's are'} outside these dates. <button type="button" class="btn btn-sm" data-report-add-stars>Add ${others.length === 1 ? 'it' : 'them'}</button>` : '';
+  }
+  /* Starred logs from the last few weeks that aren't topics here because of their date. */
+  function starredElsewhere() {
+    const stars = reportStars();
+    const cutoff = dayOffset(-HISTORY_DAYS);
+    const have = new Set([...draft.topics.map((t) => t.logId).filter(Boolean), ...(draft.dismissed || [])]);
+    return state.logs.filter((l) => stars.has(l.id) && !have.has(l.id) && l.date >= cutoff)
+      .sort((a, b) => a.date.localeCompare(b.date));
   }
 
   function renderSlots() {
@@ -569,6 +635,7 @@ const ConciergeReport = (() => {
   }
 
   function renderAll() {
+    $r('[data-report-undo-clear]').hidden = !lastCleared;
     $r('[data-report-period="start"]').value = draft.period.start;
     $r('[data-report-period="end"]').value = draft.period.end;
     dialog.querySelectorAll('[data-report-input]').forEach((el) => {
@@ -584,7 +651,7 @@ const ConciergeReport = (() => {
 
   async function open() {
     if (!reportAllowed()) return;
-    await Promise.all([load(), loadHistory(), pruneDrafts()]);
+    await Promise.all([load(), loadHistory(), pruneDrafts(), loadCleared(), syncReportStars()]);
     syncStarredTopics();
     renderAll();
     save();
@@ -633,6 +700,11 @@ const ConciergeReport = (() => {
       save();
       return dialog.querySelector(`[data-topic-text="${draft.topics.length - 1}"]`)?.focus();
     }
+    if (t.matches('[data-report-add-stars]')) {
+      starredElsewhere().forEach((l) => draft.topics.push({ id: `log-${l.id}`, logId: l.id, text: logTopicText(l), enabled: true, edited: false, pinned: true }));
+      renderTopics();
+      return save();
+    }
     if (t.matches('[data-report-paste-toggle]')) {
       const box = $r('#report-paste');
       box.hidden = !box.hidden;
@@ -655,8 +727,8 @@ const ConciergeReport = (() => {
     }
     if (t.dataset.topicRemove != null) {
       const [topic] = draft.topics.splice(+t.dataset.topicRemove, 1);
-      // Removing a starred topic also removes its star, so it doesn't come back.
-      if (topic?.logId) { toggleStar(topic.logId, false); render(); }
+      // A starred log stays starred; it's only left out of this period's draft.
+      if (topic?.logId) draft.dismissed = [...new Set([...(draft.dismissed || []), topic.logId])];
       renderTopics();
       return save();
     }
@@ -667,11 +739,25 @@ const ConciergeReport = (() => {
       return save();
     }
     if (t.matches('[data-report-new]')) {
-      if (!confirm('Clear the draft for these dates? This removes its screenshots, counts, topics and drafted report. Starred logs stay starred, and saved past reports are kept.')) return;
+      if (!confirm('Clear the draft for these dates? This removes its screenshots, counts, topics and drafted report. Starred logs stay starred, and saved past reports are kept. You can undo this.')) return;
+      // The cleared draft is kept (one per user) so Undo clear can bring it back.
+      lastCleared = draft;
+      idbDo('readwrite', (s) => s.put(lastCleared, clearedKey())).catch(() => {});
       draft = freshDraft(draft.period, draft);
       syncStarredTopics();
       renderAll();
       return save();
+    }
+    if (t.matches('[data-report-undo-clear]')) {
+      if (!lastCleared) return;
+      clearTimeout(saveTimer);
+      draft = withDefaults(lastCleared);
+      lastCleared = null;
+      idbDo('readwrite', (s) => s.delete(clearedKey())).catch(() => {});
+      syncStarredTopics();
+      renderAll();
+      save();
+      return toast('Draft restored.');
     }
     if (t.matches('[data-report-generate]')) return generate(t);
     if (t.matches('[data-report-copy]')) return copy($r('#report-preview'));
@@ -818,8 +904,10 @@ const ConciergeReport = (() => {
 
   function toggleStar(id, on) {
     const stars = reportStars();
-    if (on ?? !stars.has(id)) stars.add(id); else stars.delete(id);
+    const was = stars.has(id);
+    if (on ?? !was) stars.add(id); else stars.delete(id);
     try { localStorage.setItem(REPORT_STARS_KEY, JSON.stringify([...stars])); } catch (_) { /* ignore */ }
+    if (stars.has(id) !== was) saveReportStar(id, stars.has(id));
     return stars.has(id);
   }
 
