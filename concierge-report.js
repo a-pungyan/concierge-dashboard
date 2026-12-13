@@ -225,6 +225,25 @@ const ConciergeReport = (() => {
   async function loadCleared() {
     try { lastCleared = (await idbDo('readonly', (s) => s.get(clearedKey()))) || null; } catch (_) { lastCleared = null; }
   }
+  /* Opens a past report for editing: switches to its dates (bringing back that week's draft
+     if this browser has it) and puts the saved report in the editable preview. Edits are
+     saved back to Past reports as you type. */
+  async function editPast(id) {
+    const h = history.find((x) => x.id === id);
+    if (!h) return;
+    if (h.period.start !== draft.period.start || h.period.end !== draft.period.end) await switchPeriod(h.period);
+    if (draft.period.start !== h.period.start || draft.period.end !== h.period.end) return;
+    if (!draft.output || draft.output.html !== h.html) {
+      draft.output = { html: h.html, review: h.review || [], generatedAt: h.savedAt, edited: true };
+      renderOutput();
+      renderVisual();
+      save();
+    }
+    const el = $r('#report-preview');
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    el.focus({ preventScroll: true });
+    toast(`Editing the ${periodLabel(h.period)} report. Changes save as you type.`);
+  }
   let switchSeq = 0;
   async function switchPeriod(period) {
     const mine = ++switchSeq;
@@ -583,6 +602,7 @@ const ConciergeReport = (() => {
         <div class="dialog-actions">
           <button type="button" class="btn btn-sm btn-ghost" data-past-delete="${esc(h.id)}">Delete</button>
           <span class="spacer"></span>
+          <button type="button" class="btn btn-sm" data-past-edit="${esc(h.id)}">Edit</button>
           <button type="button" class="btn btn-sm" data-past-copy="${esc(h.id)}">Copy to clipboard</button>
         </div>
       </details>`).join('') : '<p class="empty">No saved reports yet. Each report you draft is saved here.</p>';
@@ -775,6 +795,7 @@ const ConciergeReport = (() => {
       win.focus();
       return win.print();
     }
+    if (t.dataset.pastEdit) return editPast(t.dataset.pastEdit);
     if (t.dataset.pastCopy) return copy(dialog.querySelector(`[data-past-preview="${CSS.escape(t.dataset.pastCopy)}"]`));
     if (t.dataset.pastDelete) {
       if (!confirm('Delete this saved report? It can no longer be used for comparisons.')) return;
